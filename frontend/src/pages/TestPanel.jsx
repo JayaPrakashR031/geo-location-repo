@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -29,6 +29,26 @@ import {
 import { listLocations } from "@/lib/api";
 import { pointInPolygon, latlngsToRing } from "@/lib/geo";
 import { geoJSONToLatLngs } from "@/lib/nominatim";
+import { useMap } from "react-leaflet";
+import L from "leaflet";
+
+// Fits the map to include all boundary latlngs, once, on first render.
+function FitAllBounds({ boundaries }) {
+  const map = useMap();
+  const didFit = useRef(false);
+  useEffect(() => {
+    if (didFit.current) return;
+    if (!boundaries || boundaries.length === 0) return;
+    const all = boundaries.flatMap((b) => b.latlngs);
+    if (all.length === 0) return;
+    const bounds = L.latLngBounds(all);
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [40, 40] });
+      didFit.current = true;
+    }
+  }, [boundaries, map]);
+  return null;
+}
 
 // Purely frontend test panel: drop virtual "users" and see which boundary contains each.
 export default function TestPanel() {
@@ -38,6 +58,7 @@ export default function TestPanel() {
   const [choice, setChoice] = useState(null); // {userId, options: [boundary]}
   const [pickedBoundaryId, setPickedBoundaryId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [mapInstance, setMapInstance] = useState(null);
 
   useEffect(() => {
     (async () => {
@@ -114,14 +135,18 @@ export default function TestPanel() {
   );
 
   const handleAddAtCenter = useCallback(() => {
-    // Fallback if we don't have a map ref: use first boundary's first point or [0,0]
+    if (mapInstance) {
+      const c = mapInstance.getCenter();
+      addUserAt(c.lat, c.lng);
+      return;
+    }
     if (boundaries.length > 0 && boundaries[0].latlngs.length > 0) {
       const [lat, lng] = boundaries[0].latlngs[0];
       addUserAt(lat, lng);
     } else {
       addUserAt(0, 0);
     }
-  }, [boundaries, addUserAt]);
+  }, [mapInstance, boundaries, addUserAt]);
 
   const handleUseMyLocation = () => {
     if (!navigator.geolocation) {
@@ -328,9 +353,8 @@ export default function TestPanel() {
           points={[]}
           color="#007AFF"
           onMapClick={handleMapClick}
-          initialCenter={
-            boundaries[0]?.latlngs?.[0] || [20, 0]
-          }
+          onMapReady={setMapInstance}
+          initialCenter={boundaries[0]?.latlngs?.[0] || [20, 0]}
           initialZoom={boundaries.length > 0 ? 6 : 2}
           fitBounds={false}
           className="absolute inset-0"
@@ -343,6 +367,7 @@ export default function TestPanel() {
               opacity={0.2}
             />
           ))}
+          <FitAllBounds boundaries={boundaries} />
           {boundaries.flatMap((b) =>
             (b.landmarks || []).map((lm) => (
               <LandmarkPin
