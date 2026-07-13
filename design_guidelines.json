@@ -1,0 +1,91 @@
+{
+  "theme": "Light mode default. Archetype: Swiss & High-Contrast (Functional, Tech-heavy, Precision). No gradients. Stark white and deep blacks.",
+  "typography": {
+    "headings": {
+      "family": "Cabinet Grotesk, sans-serif",
+      "import_url": "https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,500,700,400&display=swap",
+      "usage": "Use for App Title, Location Name, and Panel Headers. Tight tracking."
+    },
+    "body": {
+      "family": "IBM Plex Sans, sans-serif",
+      "import_url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap",
+      "usage": "Use for labels, buttons, and general instructions."
+    },
+    "data": {
+      "family": "JetBrains Mono, monospace",
+      "import_url": "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap",
+      "usage": "CRITICAL: Use for all Latitude and Longitude coordinate inputs and displays."
+    }
+  },
+  "colors": {
+    "background": "#FFFFFF",
+    "surface": "#F4F4F5",
+    "border": "#E4E4E7",
+    "foreground": "#09090B",
+    "muted": "#71717A",
+    "brand_primary": "#09090B",
+    "brand_accent": "#000000",
+    "boundary_colors": [
+      "#FF3B30", "#FF9500", "#FFCC00", "#4CD964", "#5AC8FA", 
+      "#007AFF", "#5856D6", "#FF2D55", "#8E8E93", "#A2845E"
+    ],
+    "rules": "High contrast. 1px solid borders. No gradients. No purple AI-slop colors."
+  },
+  "visual enhancers": {
+    "borders": "Expose the skeleton. Use 1px solid border-border everywhere to create a technical 'Grid Borders' look.",
+    "shadows": "Minimal. Use shadow-sm for interactive items. During drag-and-drop, use an elevated shadow [0_8px_30px_rgba(0,0,0,0.12)].",
+    "radius": "Keep it sharp or minimal. Use rounded-sm (4px) maximum."
+  },
+  "grids": {
+    "bento_dashboard": "On the main location list view, use a dense grid (grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4) for saved boundaries."
+  },
+  "layouts": {
+    "app_structure": "Full height (h-screen) with overflow hidden. Split-pane layout for the editor.",
+    "split_pane": "Flex row. Left panel fixed width (w-[400px] or w-96) with border-r border-border. Right pane flex-1 containing the Leaflet Map.",
+    "side_panel": "Flex col, overflow-y-auto, p-6 gap-6. Clear hierarchy: Title/Search -> Name Input -> Color Picker -> Coordinates List -> Actions.",
+    "coordinate_row": "Flex row, items-center, gap-2, p-2, border border-border bg-background hover:bg-surface. Drag handle on left, delete on right."
+  },
+  "component name": {
+    "color_picker": "Grid of circular swatches (w-8 h-8 rounded-full cursor-pointer ring-offset-2). If a color is taken by another boundary, it MUST have opacity-30, cursor-not-allowed, and an overlay line (e.g., cross out) to indicate unavailability.",
+    "coordinate_input": "Inline inputs inside the list. Use font-mono, border-none, bg-transparent, focus:ring-1 focus:ring-foreground.",
+    "map_markers": "Custom Leaflet DivIcon styled to match the selected boundary color. Draggable = true.",
+    "drag_handle": "Lucide GripVertical icon, text-muted-foreground, cursor-grab."
+  },
+  "motion": {
+    "drag_drop": "Smooth transition (200ms ease) when dropping items. Rotate item slightly (-2deg) while dragging.",
+    "micro_interactions": "Hover states on all buttons and coordinate rows. Transition colors on hover."
+  },
+  "accessibility": {
+    "focus": "High contrast focus rings (ring-2 ring-foreground ring-offset-1) on all inputs and buttons.",
+    "color_blindness": "The taken colors in the color picker should not rely solely on opacity; use a strike-through or 'X' icon inside disabled swatches."
+  },
+  "media": {
+    "icons": "Use lucide-react. Required icons: GripVertical, Trash2, Plus, MapPin, Search, Check."
+  },
+  "3d libraries": {
+    "map_library": "Use react-leaflet and leaflet. Standard 2D OSM tiles, but styled sharply. Keep z-index of map container low (z-0) so side panels and dropdowns overlap correctly."
+  },
+  "image urls": {},
+  "instructions_to_main_agent": [
+    "Install dependencies: yarn add react-leaflet leaflet @dnd-kit/core @dnd-kit/sortable @dnd-kit/utilities sonner lucide-react",
+    "MANDATORY: Add Leaflet CSS to index.css -> @import 'leaflet/dist/leaflet.css';",
+    "Fix Leaflet marker icons by configuring default icon URLs or using DivIcons.",
+    "Use dnd-kit for coordinate reordering in the side panel. Bind drag end to update the coordinate array and reflect instantly on the map.",
+    "Nominatim API flow: Search -> Select -> Fetch Nominatim polygon geojson -> Render on map -> 'Use this' or 'Customize'.",
+    "On 'Customize', convert the polygon points into an editable array of Lat/Lng objects shown in the side panel.",
+    "Allow clicking 'Add point' to push a new coordinate, and make map markers draggable (updating the specific array index lat/lng on dragend).",
+    "Save location objects to localStorage: { id, name, color, geojson }.",
+    "Color picker logic: Iterate through saved locations in localStorage to find used colors, disable those in the picker.",
+    "Add 'data-testid' to ALL inputs, buttons, coordinate rows, and drag handles."
+  ],
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": [
+    "You MUST NOT apply universal transition (e.g., transition: all). This breaks map and drag transforms.",
+    "You MUST NOT center align the app container. Remove default text-align: center from App.css.",
+    "Every interaction needs micro-animations - hover states, transitions.",
+    "Prioritize using pre-existing Shadcn components from src/components/ui when applicable (e.g., Input, Button).",
+    "Use sonner for toasts notifications.",
+    "All interactive and key informational elements MUST include a data-testid attribute.",
+    "Don't make generic centered layouts or simplistic gradients. Use the strict Swiss high-contrast aesthetic.",
+    "Do not use transparent backgrounds under text or dropdowns."
+  ]
+}
