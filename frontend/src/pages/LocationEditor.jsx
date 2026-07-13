@@ -12,10 +12,11 @@ import {
   arrayMove,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { ArrowLeft, Plus, Save } from "lucide-react";
+import { ArrowLeft, Plus, Save, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import { CoordinateRow } from "@/components/CoordinateRow";
 import { BoundaryMap } from "@/components/BoundaryMap";
@@ -45,6 +46,7 @@ export default function LocationEditor() {
   const [color, setColor] = useState(null);
   const [points, setPoints] = useState([]); // [{id, lat, lng}]
   const [editingIds, setEditingIds] = useState(() => new Set()); // ids currently in edit mode
+  const [selectedIds, setSelectedIds] = useState(() => new Set()); // ids selected for bulk delete
   const [allLocations, setAllLocations] = useState([]);
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
@@ -118,7 +120,45 @@ export default function LocationEditor() {
       next.delete(pid);
       return next;
     });
+    setSelectedIds((prev) => {
+      if (!prev.has(pid)) return prev;
+      const next = new Set(prev);
+      next.delete(pid);
+      return next;
+    });
   }, []);
+
+  const toggleSelectById = useCallback((pid) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pid)) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
+  }, []);
+
+  const selectAllPoints = useCallback(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === points.length) return new Set();
+      return new Set(points.map((p) => p.id));
+    });
+  }, [points]);
+
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
+  const deleteSelected = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    setPoints((prev) => prev.filter((p) => !selectedIds.has(p.id)));
+    setEditingIds((prev) => {
+      const next = new Set(prev);
+      for (const s of selectedIds) next.delete(s);
+      return next;
+    });
+    toast.success(
+      `Removed ${selectedIds.size} point${selectedIds.size === 1 ? "" : "s"}`,
+    );
+    setSelectedIds(new Set());
+  }, [selectedIds]);
 
   const toggleEditById = useCallback((pid) => {
     setEditingIds((prev) => {
@@ -276,6 +316,63 @@ export default function LocationEditor() {
               </Button>
             </div>
 
+            {points.length > 0 && (
+              <div
+                className="flex items-center justify-between mb-2 gap-2 flex-wrap"
+                data-testid="points-selection-bar"
+              >
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={
+                      selectedIds.size === 0
+                        ? false
+                        : selectedIds.size === points.length
+                          ? true
+                          : "indeterminate"
+                    }
+                    onCheckedChange={selectAllPoints}
+                    data-testid="points-select-all"
+                    aria-label="Select all points"
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {selectedIds.size === points.length && points.length > 0
+                      ? "Unselect all"
+                      : "Select all"}
+                  </span>
+                </label>
+                {selectedIds.size > 0 && (
+                  <div className="flex items-center gap-1">
+                    <span
+                      className="text-[11px] font-mono-data text-muted-foreground"
+                      data-testid="points-selection-count"
+                    >
+                      {selectedIds.size} selected
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={clearSelection}
+                      className="rounded-sm h-7 text-xs"
+                      data-testid="points-clear-selection"
+                    >
+                      <X size={12} className="mr-1" /> Clear
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={deleteSelected}
+                      className="rounded-sm h-7 text-xs"
+                      data-testid="points-bulk-delete"
+                    >
+                      <Trash2 size={12} className="mr-1" /> Delete
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {points.length === 0 && (
               <div className="text-xs text-muted-foreground border border-dashed border-border p-4 rounded-sm">
                 No points yet. Click &quot;Add point&quot; to place your first marker on the map.
@@ -300,9 +397,11 @@ export default function LocationEditor() {
                       lat={p.lat}
                       lng={p.lng}
                       isEditing={editingIds.has(p.id)}
+                      selected={selectedIds.has(p.id)}
                       onChange={updatePointById}
                       onDelete={deletePointById}
                       onToggleEdit={toggleEditById}
+                      onToggleSelect={toggleSelectById}
                     />
                   ))}
                 </div>

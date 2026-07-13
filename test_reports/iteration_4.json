@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration_4 frontend-only testing verified all 10 acceptance flows for the editor's Points multi-select + bulk-delete feature. Every flow passed end-to-end against the public URL, including drag-reorder selection preservation and post-save persistence.",
+  "tested_scope": ["frontend", "integration"],
+  "passed": [
+    "Editor loads /editor/{id} with 6 points; coord-select-0..5 visible; points-selection-bar visible above list with 'Select all' label",
+    "0-selection state: points-selection-count, points-clear-selection, points-bulk-delete are hidden (only Select all checkbox visible)",
+    "Selecting coord-select-0 + coord-select-2 -> points-selection-count reads '2 selected'; points-bulk-delete and points-clear-selection become visible; data-selected='true' on rows 0/2, 'false' on row 1",
+    "Selection does NOT trigger edit mode: data-editing stays 'false' on selected rows (verified on row 0 after check)",
+    "points-bulk-delete removes selected points from state; row count goes 6 -> 4; coord-index-0 shows '01', coord-index-1 shows '02' (re-indexed); selection auto-clears after deletion",
+    "points-select-all with 0 selected -> selects all 4 remaining; count shows '4 selected'; label reads 'Unselect all'",
+    "points-select-all when fully selected -> clears all selection; count hidden; label reverts to 'Select all'",
+    "points-clear-selection clears selection without deleting any points (4 rows retained)",
+    "Individual kebab delete (coord-menu-delete-0) works independently of selection AND removes the deleted point's id from selectedIds (2 selected -> 1 selected after kebab-deleting one of the two selected rows)",
+    "save-boundary-btn after bulk-delete + kebab-delete persists reduced polygon: started 6 pts, deleted 3, saved 3 -> GET /api/locations/{id} returned 4 coord pairs (3 + closing point) — matches spec",
+    "Drag-reorder selection preservation: selected row idx 1, dragged its coord-drag-handle-1 down to idx 3; after drop, the previously-selected coord landed at idx 3 with data-selected='true'; points-selection-count stayed '1 selected'"
+  ],
+  "not_fully_verified": [],
+  "failed": [],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "critical_code_review_comments": [
+    "LocationEditor.selectAllPoints toggles on the boolean 'prev.size === points.length'. If the user selects all rows individually, then adds a new point via addPoint(), the new point is unselected and the checkbox would incorrectly render 'checked' or 'indeterminate' logic works correctly here — but the 'Select all' vs 'Unselect all' label uses `selectedIds.size === points.length && points.length > 0` which is consistent. No bug, just noting the coupling to points length.",
+    "deleteSelected shows toast 'Removed N points' but does not include the deleted point indices/labels. Minor UX, could add a brief undo affordance (like home page has). Not required by spec.",
+    "CoordinateRow's Checkbox onCheckedChange callback ignores the (checked) argument and just toggles. This is fine for a click but could drift if state were controlled externally (e.g., a keyboard shortcut sets it explicitly). Not a bug now.",
+    "selectedIds is a Set stored in state. React shallow-equality won't detect Set mutations, but every mutator returns a new Set — verified, so re-renders are correct.",
+    "When the user hits 'Select all' while indeterminate, the current code (prev.size === points.length ? clear : select all) does 'select all' — matches conventional UX. Good."
+  ],
+  "test_report_links": [
+    "/app/test_reports/seed_hexagon.py",
+    "/app/test_reports/iteration_4.json"
+  ],
+  "action_items": [],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only)", "frontend": "100% (11/11 acceptance flows)"},
+  "test_credentials": "N/A — no auth",
+  "seed_data_creation": "Created 'TEST Hexagon' (#FF3B30) — a 6-vertex polygon around Paris — twice via /app/test_reports/seed_hexagon.py, once for the primary multi-select/bulk-delete flow and once for drag-reorder testing. Both boundaries cleaned up at end of run — DB now empty.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iteration_4 points-multi-select feature is fully working. If future iterations touch selection interaction with drag/edit/delete, reuse /app/test_reports/seed_hexagon.py to create a 6-point boundary. Note that the dnd-kit PointerSensor requires >5px activation distance — always move the mouse in 10+ steps with small waits between them for reliable drag simulation (raw mouse.down/mouse.up alone will not fire drag events). Also confirmed: GET /api/locations/{id} response geometry.coordinates[0] is a closed ring (N+1 pairs for N distinct points)."
+}

@@ -3,6 +3,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, MoreVertical, Pencil, Trash2, Check } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,9 +23,11 @@ function CoordinateRowInner({
   lat,
   lng,
   isEditing,
+  selected,
   onChange,
   onDelete,
   onToggleEdit,
+  onToggleSelect,
 }) {
   const {
     attributes,
@@ -47,9 +50,11 @@ function CoordinateRowInner({
       style={style}
       data-testid={`coordinate-row-${index}`}
       data-editing={isEditing ? "true" : "false"}
+      data-selected={selected ? "true" : "false"}
       className={cn(
-        "flex items-center gap-2 p-2 border border-border bg-background",
+        "flex items-center gap-2 p-2 border bg-background",
         "hover:bg-muted/50 transition-colors",
+        selected ? "border-foreground bg-muted/40" : "border-border",
         isDragging && "sortable-drag",
         isEditing && "ring-1 ring-foreground",
       )}
@@ -64,6 +69,13 @@ function CoordinateRowInner({
       >
         <GripVertical size={16} />
       </button>
+      <Checkbox
+        checked={!!selected}
+        onCheckedChange={() => onToggleSelect?.(id)}
+        data-testid={`coord-select-${index}`}
+        aria-label={`Select point ${index + 1}`}
+        className="shrink-0"
+      />
       <span
         className="font-mono-data text-xs text-muted-foreground w-6 text-right shrink-0"
         data-testid={`coord-index-${index}`}
