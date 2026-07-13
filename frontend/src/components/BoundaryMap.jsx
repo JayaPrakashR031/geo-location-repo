@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import {
   MapContainer,
   TileLayer,
@@ -8,13 +8,23 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 
-function makeDivIcon(color, index) {
-  return L.divIcon({
+// icon cache — key by "color|label|dim"
+const iconCache = new Map();
+function getIcon(color, label, dim = 22) {
+  const key = `${color}|${label}|${dim}`;
+  let icon = iconCache.get(key);
+  if (icon) return icon;
+  const html = label
+    ? `<div class="custom-marker" style="background:${color};width:${dim}px;height:${dim}px;">${label}</div>`
+    : `<div class="custom-marker" style="background:${color};width:${dim}px;height:${dim}px;"></div>`;
+  icon = L.divIcon({
     className: "custom-marker-wrap",
-    html: `<div class="custom-marker" style="background:${color};width:22px;height:22px;">${index + 1}</div>`,
-    iconSize: [22, 22],
-    iconAnchor: [11, 11],
+    html,
+    iconSize: [dim, dim],
+    iconAnchor: [dim / 2, dim / 2],
   });
+  iconCache.set(key, icon);
+  return icon;
 }
 
 function FitBoundsOnce({ latlngs }) {
@@ -36,36 +46,83 @@ function MapReadyHandler({ onReady }) {
   const map = useMap();
   useEffect(() => {
     if (onReady) onReady(map);
-  }, [map, onReady]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map]);
   return null;
 }
 
+// Memo'd marker so dragging one point doesn't remount others
+const PointMarker = memo(
+  function PointMarker({ id, lat, lng, label, color, draggable, onDrag, dim }) {
+    return (
+      <Marker
+        position={[lat, lng]}
+        draggable={draggable}
+        icon={getIcon(color, label, dim)}
+        eventHandlers={
+          draggable && onDrag
+            ? {
+                dragend: (e) => {
+                  const ll = e.target.getLatLng();
+                  onDrag(id, ll.lat, ll.lng);
+                },
+              }
+            : {}
+        }
+      />
+    );
+  },
+  (prev, next) =>
+    prev.lat === next.lat &&
+    prev.lng === next.lng &&
+    prev.label === next.label &&
+    prev.color === next.color &&
+    prev.draggable === next.draggable &&
+    prev.dim === next.dim,
+);
+
 export function BoundaryMap({
-  latlngs,
+  points = null, // [{id, lat, lng}] — preferred for perf (stable keys)
+  latlngs = null, // fallback [[lat, lng], ...]
   color = "#007AFF",
   draggableMarkers = false,
-  onMarkerDrag,
+  onMarkerDrag, // (id, lat, lng)
   onMapReady,
   initialCenter = [20, 0],
   initialZoom = 2,
   className = "",
-  refitKey,
 }) {
+  const effectivePoints = useMemo(() => {
+    if (points) return points;
+    if (latlngs) return latlngs.map((p, i) => ({ id: `x-${i}`, lat: p[0], lng: p[1] }));
+    return [];
+  }, [points, latlngs]);
+
+  const positions = useMemo(
+    () => effectivePoints.map((p) => [p.lat, p.lng]),
+    [effectivePoints],
+  );
+
+  // Large-count optimization: drop the number label; use smaller marker
+  const isLarge = effectivePoints.length > 200;
+  const dim = isLarge ? 14 : 22;
+
   return (
     <div className={className} data-testid="boundary-map">
       <MapContainer
         center={initialCenter}
         zoom={initialZoom}
         scrollWheelZoom
+        preferCanvas
         style={{ height: "100%", width: "100%" }}
       >
         <TileLayer
           attribution='&copy; <a href="https://osm.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
-        {latlngs.length >= 3 && (
+        {positions.length >= 3 && (
           <Polygon
-            positions={latlngs}
+            positions={positions}
             pathOptions={{
               color,
               weight: 3,
@@ -74,25 +131,20 @@ export function BoundaryMap({
             }}
           />
         )}
-        {latlngs.map((pt, i) => (
-          <Marker
-            key={`${i}-${pt[0]}-${pt[1]}`}
-            position={pt}
+        {effectivePoints.map((p, i) => (
+          <PointMarker
+            key={p.id}
+            id={p.id}
+            lat={p.lat}
+            lng={p.lng}
+            label={isLarge ? "" : String(i + 1)}
+            color={color}
             draggable={draggableMarkers}
-            icon={makeDivIcon(color, i)}
-            eventHandlers={
-              draggableMarkers && onMarkerDrag
-                ? {
-                    dragend: (e) => {
-                      const ll = e.target.getLatLng();
-                      onMarkerDrag(i, ll.lat, ll.lng);
-                    },
-                  }
-                : {}
-            }
+            onDrag={onMarkerDrag}
+            dim={dim}
           />
         ))}
-        <FitBoundsOnce latlngs={refitKey ? [] : latlngs} />
+        <FitBoundsOnce latlngs={positions} />
         <MapReadyHandler onReady={onMapReady} />
       </MapContainer>
     </div>

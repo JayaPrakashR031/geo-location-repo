@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, MapPin, Trash2, Edit3 } from "lucide-react";
+import { Plus, MapPin, Trash2, Edit3, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { listLocations, deleteLocation } from "@/lib/api";
 import { LocationSearchDialog } from "@/components/LocationSearchDialog";
@@ -20,23 +21,33 @@ export default function LocationsList() {
   const [locations, setLocations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null); // single delete
+  const [bulkConfirm, setBulkConfirm] = useState(false); // bulk delete confirm
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const data = await listLocations();
       setLocations(data);
+      // prune stale selections
+      setSelectedIds((prev) => {
+        const ids = new Set(data.map((d) => d.id));
+        const next = new Set();
+        for (const s of prev) if (ids.has(s)) next.add(s);
+        return next;
+      });
     } catch (e) {
       toast.error("Failed to load locations");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const handleDelete = async () => {
     if (!pendingDelete) return;
@@ -50,15 +61,58 @@ export default function LocationsList() {
     }
   };
 
-  const usedColors = locations.map((l) => l.color);
+  const handleBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkDeleting(true);
+    try {
+      const ids = Array.from(selectedIds);
+      const results = await Promise.allSettled(
+        ids.map((id) => deleteLocation(id)),
+      );
+      const ok = results.filter((r) => r.status === "fulfilled").length;
+      const fail = results.length - ok;
+      if (fail === 0) toast.success(`Deleted ${ok} boundaries`);
+      else toast.error(`Deleted ${ok}, failed ${fail}`);
+      setSelectedIds(new Set());
+      setBulkConfirm(false);
+      load();
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const toggleSelect = useCallback((id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const selectAll = useCallback(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === locations.length) return new Set();
+      return new Set(locations.map((l) => l.id));
+    });
+  }, [locations]);
+
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
+  const usedColors = useMemo(() => locations.map((l) => l.color), [locations]);
+  const allSelected =
+    locations.length > 0 && selectedIds.size === locations.length;
+  const someSelected = selectedIds.size > 0 && !allSelected;
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Header */}
       <header className="border-b border-border">
         <div className="max-w-7xl mx-auto px-6 py-6 flex items-center justify-between">
           <div>
-            <h1 className="font-display font-bold text-3xl" data-testid="app-title">
+            <h1
+              className="font-display font-bold text-3xl"
+              data-testid="app-title"
+            >
               Geo Boundary Studio
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
@@ -87,7 +141,6 @@ export default function LocationsList() {
         </div>
       </header>
 
-      {/* Main */}
       <main className="max-w-7xl mx-auto px-6 py-8">
         {loading ? (
           <div className="text-muted-foreground text-sm">Loading…</div>
@@ -95,23 +148,76 @@ export default function LocationsList() {
           <EmptyState onAdd={() => setDialogOpen(true)} />
         ) : (
           <div>
-            <div className="flex items-baseline justify-between mb-4">
-              <h2 className="font-display font-semibold text-lg">
-                Saved boundaries
-              </h2>
-              <span
-                className="font-mono-data text-xs text-muted-foreground"
-                data-testid="locations-count"
-              >
-                {locations.length.toString().padStart(2, "0")} total
-              </span>
+            <div className="flex items-center justify-between mb-4 gap-4 flex-wrap">
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={
+                      allSelected
+                        ? true
+                        : someSelected
+                          ? "indeterminate"
+                          : false
+                    }
+                    onCheckedChange={selectAll}
+                    data-testid="select-all-checkbox"
+                    aria-label="Select all boundaries"
+                  />
+                  <span className="text-sm font-medium">
+                    {allSelected ? "Unselect all" : "Select all"}
+                  </span>
+                </label>
+                {selectedIds.size > 0 && (
+                  <span
+                    className="text-xs font-mono-data text-muted-foreground"
+                    data-testid="selection-count"
+                  >
+                    {selectedIds.size} selected
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {selectedIds.size > 0 && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={clearSelection}
+                      className="rounded-sm"
+                      data-testid="clear-selection-btn"
+                    >
+                      <X size={14} className="mr-1" /> Clear
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => setBulkConfirm(true)}
+                      className="rounded-sm"
+                      data-testid="bulk-delete-btn"
+                    >
+                      <Trash2 size={14} className="mr-1" /> Delete selected (
+                      {selectedIds.size})
+                    </Button>
+                  </>
+                )}
+                <span
+                  className="font-mono-data text-xs text-muted-foreground"
+                  data-testid="locations-count"
+                >
+                  {locations.length.toString().padStart(2, "0")} total
+                </span>
+              </div>
             </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {locations.map((loc) => (
                 <LocationCard
                   key={loc.id}
                   loc={loc}
-                  onDelete={() => setPendingDelete(loc)}
+                  selected={selectedIds.has(loc.id)}
+                  onToggleSelect={toggleSelect}
+                  onDelete={setPendingDelete}
                 />
               ))}
             </div>
@@ -141,8 +247,37 @@ export default function LocationsList() {
             <AlertDialogCancel data-testid="delete-cancel">
               Cancel
             </AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} data-testid="delete-confirm">
+            <AlertDialogAction
+              onClick={handleDelete}
+              data-testid="delete-confirm"
+            >
               Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={bulkConfirm} onOpenChange={setBulkConfirm}>
+        <AlertDialogContent data-testid="bulk-delete-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete {selectedIds.size} boundaries?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently remove the selected boundaries. This action
+              cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="bulk-delete-cancel">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleBulkDelete}
+              disabled={bulkDeleting}
+              data-testid="bulk-delete-confirm"
+            >
+              {bulkDeleting ? "Deleting…" : "Delete all"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -151,23 +286,38 @@ export default function LocationsList() {
   );
 }
 
-function LocationCard({ loc, onDelete }) {
-  const pointCount =
-    loc.geojson?.geometry?.coordinates?.[0]?.length > 0
-      ? Math.max(0, loc.geojson.geometry.coordinates[0].length - 1)
-      : 0;
+const LocationCard = memo(function LocationCard({
+  loc,
+  selected,
+  onToggleSelect,
+  onDelete,
+}) {
+  const coords = loc.geojson?.geometry?.coordinates?.[0];
+  const pointCount = coords?.length ? Math.max(0, coords.length - 1) : 0;
 
   return (
     <div
-      className="border border-border rounded-sm bg-background hover:shadow-sm transition-shadow group"
+      className={`border rounded-sm bg-background hover:shadow-sm transition-shadow group relative ${
+        selected ? "border-foreground" : "border-border"
+      }`}
       data-testid={`location-card-${loc.id}`}
+      data-selected={selected ? "true" : "false"}
     >
       <div
         className="h-3 w-full"
         style={{ backgroundColor: loc.color }}
         data-testid={`location-color-${loc.id}`}
       />
-      <div className="p-4 space-y-3">
+      <div className="absolute top-5 left-3 z-10">
+        <Checkbox
+          checked={selected}
+          onCheckedChange={() => onToggleSelect(loc.id)}
+          data-testid={`select-location-${loc.id}`}
+          aria-label={`Select ${loc.name}`}
+          className="bg-background"
+        />
+      </div>
+      <div className="p-4 pl-10 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1 text-xs text-muted-foreground mb-1">
@@ -202,7 +352,7 @@ function LocationCard({ loc, onDelete }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={onDelete}
+            onClick={() => onDelete(loc)}
             className="rounded-sm text-destructive hover:text-destructive"
             data-testid={`delete-location-${loc.id}`}
           >
@@ -212,7 +362,7 @@ function LocationCard({ loc, onDelete }) {
       </div>
     </div>
   );
-}
+});
 
 function EmptyState({ onAdd }) {
   return (

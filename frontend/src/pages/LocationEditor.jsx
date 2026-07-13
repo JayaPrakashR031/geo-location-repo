@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
 import {
   DndContext,
@@ -20,6 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { CoordinateRow } from "@/components/CoordinateRow";
 import { BoundaryMap } from "@/components/BoundaryMap";
 import { ColorPicker } from "@/components/ColorPicker";
+import { InBoundarySearch } from "@/components/InBoundarySearch";
 import { firstAvailableColor } from "@/lib/palette";
 import {
   createLocation,
@@ -29,16 +30,21 @@ import {
 } from "@/lib/api";
 import { latlngsToGeoJSON, geoJSONToLatLngs } from "@/lib/nominatim";
 
+let uidCounter = 0;
+const nextId = () => `p-${Date.now()}-${++uidCounter}`;
+
 export default function LocationEditor() {
   const { id } = useParams();
   const isNew = !id || id === "new";
   const { state } = useLocation();
   const navigate = useNavigate();
   const mapRef = useRef(null);
+  const [mapInstance, setMapInstance] = useState(null);
 
   const [name, setName] = useState("");
   const [color, setColor] = useState(null);
   const [points, setPoints] = useState([]); // [{id, lat, lng}]
+  const [editingIds, setEditingIds] = useState(() => new Set()); // ids currently in edit mode
   const [allLocations, setAllLocations] = useState([]);
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
@@ -54,41 +60,35 @@ export default function LocationEditor() {
         setAllLocations(all);
 
         if (isNew) {
-          // Use prefill from search dialog (if any)
           const prefillLatLngs = state?.prefillLatLngs || [];
           const usedColors = all.map((l) => l.color);
           setName(state?.prefillName || "");
           setColor(state?.prefillColor || firstAvailableColor(usedColors));
-          setPoints(
-            prefillLatLngs.map((p, i) => ({
-              id: `p-${Date.now()}-${i}`,
-              lat: p[0],
-              lng: p[1],
-            })),
-          );
-          setLoading(false);
+          const initialPts = prefillLatLngs.map((p) => ({
+            id: nextId(),
+            lat: p[0],
+            lng: p[1],
+          }));
+          setPoints(initialPts);
+          // Prefilled points come as labels (saved boundary style)
+          setEditingIds(new Set());
         } else {
           const doc = await getLocation(id);
           setName(doc.name);
           setColor(doc.color);
           const latlngs = geoJSONToLatLngs(doc.geojson);
           setPoints(
-            latlngs.map((p, i) => ({
-              id: `p-${Date.now()}-${i}`,
-              lat: p[0],
-              lng: p[1],
-            })),
+            latlngs.map((p) => ({ id: nextId(), lat: p[0], lng: p[1] })),
           );
-          setLoading(false);
+          setEditingIds(new Set());
         }
       } catch (e) {
         toast.error("Failed to load editor");
+      } finally {
         setLoading(false);
       }
     })();
-  }, [id]);
-
-  const latlngs = useMemo(() => points.map((p) => [p.lat, p.lng]), [points]);
+  }, [id, isNew, state]);
 
   const usedColorsExcludingSelf = useMemo(
     () =>
@@ -98,19 +98,38 @@ export default function LocationEditor() {
     [allLocations, id, isNew],
   );
 
-  const updatePoint = (index, lat, lng) => {
+  // Stable callbacks — critical for memoized rows
+  const updatePointById = useCallback((pid, lat, lng) => {
     setPoints((prev) => {
-      const next = [...prev];
-      next[index] = { ...next[index], lat, lng };
+      const idx = prev.findIndex((p) => p.id === pid);
+      if (idx < 0) return prev;
+      if (prev[idx].lat === lat && prev[idx].lng === lng) return prev;
+      const next = prev.slice();
+      next[idx] = { ...next[idx], lat, lng };
       return next;
     });
-  };
+  }, []);
 
-  const deletePoint = (index) => {
-    setPoints((prev) => prev.filter((_, i) => i !== index));
-  };
+  const deletePointById = useCallback((pid) => {
+    setPoints((prev) => prev.filter((p) => p.id !== pid));
+    setEditingIds((prev) => {
+      if (!prev.has(pid)) return prev;
+      const next = new Set(prev);
+      next.delete(pid);
+      return next;
+    });
+  }, []);
 
-  const addPoint = () => {
+  const toggleEditById = useCallback((pid) => {
+    setEditingIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pid)) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
+  }, []);
+
+  const addPoint = useCallback(() => {
     let lat = 20;
     let lng = 0;
     const m = mapRef.current;
@@ -118,40 +137,32 @@ export default function LocationEditor() {
       const c = m.getCenter();
       lat = c.lat;
       lng = c.lng;
-    } else if (points.length > 0) {
-      const last = points[points.length - 1];
-      lat = last.lat + 0.001;
-      lng = last.lng + 0.001;
     }
-    setPoints((prev) => [
-      ...prev,
-      { id: `p-${Date.now()}-${prev.length}`, lat, lng },
-    ]);
-  };
+    const newId = nextId();
+    setPoints((prev) => [...prev, { id: newId, lat, lng }]);
+    // New points start in edit mode; user toggles Done in kebab to make it a label
+    setEditingIds((prev) => {
+      const next = new Set(prev);
+      next.add(newId);
+      return next;
+    });
+  }, []);
 
-  const handleDragEnd = (event) => {
+  const handleDragEnd = useCallback((event) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     setPoints((prev) => {
       const oldIndex = prev.findIndex((p) => p.id === active.id);
       const newIndex = prev.findIndex((p) => p.id === over.id);
+      if (oldIndex < 0 || newIndex < 0) return prev;
       return arrayMove(prev, oldIndex, newIndex);
     });
-  };
+  }, []);
 
   const handleSave = async () => {
-    if (!name.trim()) {
-      toast.error("Please enter a name");
-      return;
-    }
-    if (!color) {
-      toast.error("Please pick a color");
-      return;
-    }
-    if (points.length < 3) {
-      toast.error("A boundary needs at least 3 points");
-      return;
-    }
+    if (!name.trim()) return toast.error("Please enter a name");
+    if (!color) return toast.error("Please pick a color");
+    if (points.length < 3) return toast.error("A boundary needs at least 3 points");
 
     const geojson = latlngsToGeoJSON(points.map((p) => [p.lat, p.lng]));
     const payload = {
@@ -171,12 +182,19 @@ export default function LocationEditor() {
       }
       navigate("/");
     } catch (e) {
-      const msg = e?.response?.data?.detail || "Save failed";
-      toast.error(msg);
+      toast.error(e?.response?.data?.detail || "Save failed");
     } finally {
       setSaving(false);
     }
   };
+
+  const sortableIds = useMemo(() => points.map((p) => p.id), [points]);
+  const latlngs = useMemo(() => points.map((p) => [p.lat, p.lng]), [points]);
+
+  const handleMapReady = useCallback((m) => {
+    mapRef.current = m;
+    setMapInstance(m);
+  }, []);
 
   if (loading) {
     return (
@@ -188,9 +206,8 @@ export default function LocationEditor() {
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-background">
-      {/* Side Panel */}
       <aside
-        className="w-[400px] shrink-0 border-r border-border flex flex-col"
+        className="w-[420px] shrink-0 border-r border-border flex flex-col"
         data-testid="editor-panel"
       >
         <div className="p-4 border-b border-border">
@@ -238,6 +255,10 @@ export default function LocationEditor() {
 
           <Separator />
 
+          <InBoundarySearch latlngs={latlngs} map={mapInstance} />
+
+          <Separator />
+
           <section>
             <div className="flex items-center justify-between mb-2">
               <label className="text-[10px] uppercase tracking-widest text-muted-foreground">
@@ -267,7 +288,7 @@ export default function LocationEditor() {
               onDragEnd={handleDragEnd}
             >
               <SortableContext
-                items={points.map((p) => p.id)}
+                items={sortableIds}
                 strategy={verticalListSortingStrategy}
               >
                 <div className="flex flex-col gap-1" data-testid="points-list">
@@ -278,8 +299,10 @@ export default function LocationEditor() {
                       index={i}
                       lat={p.lat}
                       lng={p.lng}
-                      onChange={updatePoint}
-                      onDelete={deletePoint}
+                      isEditing={editingIds.has(p.id)}
+                      onChange={updatePointById}
+                      onDelete={deletePointById}
+                      onToggleEdit={toggleEditById}
                     />
                   ))}
                 </div>
@@ -301,16 +324,15 @@ export default function LocationEditor() {
         </div>
       </aside>
 
-      {/* Map */}
       <div className="flex-1 relative">
         <BoundaryMap
-          latlngs={latlngs}
+          points={points}
           color={color || "#007AFF"}
           draggableMarkers
-          onMarkerDrag={updatePoint}
-          onMapReady={(m) => (mapRef.current = m)}
-          initialCenter={latlngs[0] || [20, 0]}
-          initialZoom={latlngs.length > 0 ? 10 : 2}
+          onMarkerDrag={updatePointById}
+          onMapReady={handleMapReady}
+          initialCenter={points[0] ? [points[0].lat, points[0].lng] : [20, 0]}
+          initialZoom={points.length > 0 ? 10 : 2}
           className="absolute inset-0"
         />
       </div>

@@ -1,0 +1,45 @@
+{
+  "summary": "Frontend-only iteration_2 tests for Geo Boundary Studio. All new features verified end-to-end via Playwright against the public URL. Home multi-select + bulk delete, editor kebab menu, label/input toggle, add-point-in-edit-mode, and in-boundary Nominatim search all behave as specified. Performance sanity on an 800-point polygon: loads in ~6s, no freeze, add/toggle/delete row interactions responsive (0.9-2.9s incl. explicit waits).",
+  "tested_scope": ["frontend", "integration"],
+  "passed": [
+    "Home renders 3 seeded boundaries; select-all-checkbox toggles all cards, label switches 'Select all' <-> 'Unselect all'",
+    "Individual select-location-<id> checkbox toggles selection; selection-count text reads 'N selected'",
+    "clear-selection-btn removes selection-count from DOM and hides bulk buttons",
+    "bulk-delete-btn label shows 'Delete selected (N)'; opens bulk-delete-dialog",
+    "bulk-delete-confirm calls DELETE /api/locations/{id} for each selected id (verified: TEST Alpha + TEST Beta removed via Promise.allSettled; list refreshed; success toast 'Deleted 2 boundaries'); selection cleared after",
+    "Editor loads existing boundary points as read-only labels (coord-lat-label-<i>, coord-lng-label-<i>) formatted to 6 decimals ('48.810000'); row data-editing='false'",
+    "Clicking coord-label-<i> toggles row into edit mode: data-editing='true' and coord-lat-input-<i>/coord-lng-input-<i> visible",
+    "Kebab coord-menu-<i> opens dropdown; menu item text switches Edit <-> Done based on isEditing; coord-menu-edit-<i> click toggles state; coord-menu-delete-<i> removes the row",
+    "add-point-btn creates a new row with data-editing='true' and inputs visible (starts editable as specified)",
+    "InBoundarySearch: disabled when <3 points; enabled once bbox present (Paris rectangle). Typing 'Louvre' returned 2 filtered in-boundary-result-* entries (Louvre Museum) restricted to polygon bbox via viewbox+bounded + client-side pointInPolygon",
+    "Nonsense query ('qqqqzzzznotaplace') shows in-boundary-other section; in-boundary-other-toggle reveals manual-search-input/manual-search-btn and manual-lat-input/manual-lng-input/manual-coords-btn",
+    "manual-coords-btn pans map after entering 48.8566 / 2.3522 (no error)",
+    "Performance: 800-point custom polygon editor renders 800 coordinate rows without freezing; add-point / kebab-delete / label-toggle interactions all responded (post-timeout wait) in < ~3s"
+  ],
+  "failed": [],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "critical_code_review_comments": [
+    "LocationEditor.jsx addPoint uses mapRef.current to place the new marker at the current map center — good UX, but the point still starts in edit mode (as specified).",
+    "InBoundarySearch calls Nominatim directly from the browser. Add a User-Agent header and consider caching / rate-limiting per Nominatim usage policy (https://operations.osmfoundation.org/policies/nominatim/) if this app is deployed at scale.",
+    "CoordinateRow inputs use parseFloat on every keystroke; entering an empty or partial value ('' or '-') sets NaN which the label formatter shows as '—'. Consider debouncing or storing raw string to avoid transient NaN state (minor UX nit; no functional break).",
+    "LocationsList bulk delete uses Promise.allSettled and shows a summary toast — good. There is no partial-failure detail (which ids failed). Optional enhancement.",
+    "BoundaryMap memoization + cached DivIcons + stable ids all present per code review of iteration files — behavior verified via 800-point editor smoke test."
+  ],
+  "test_report_links": [
+    "/app/test_reports/seed_boundaries.py",
+    "/app/test_reports/iteration_2.json"
+  ],
+  "action_items": [],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only iteration)", "frontend": "100%"},
+  "test_credentials": "N/A — public app, no auth",
+  "seed_data_creation": "Seeded 3 boundaries via POST /api/locations for testing: 'TEST Paris Box' (rectangle around Paris, 4 pts), 'TEST Alpha', 'TEST Beta' (small triangles). Also created 'TEST BigPolygon' (~800-pt circle around Paris) for perf test. All TEST_ data cleaned up at end of run — DB is clean.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All iteration_2 frontend acceptance criteria verified. If iteration_3 changes touch CoordinateRow, note that both coord-label-<i> click AND coord-menu-edit-<i> click toggle the same editingIds Set — the dropdown text swaps between 'Edit' and 'Done'. New points always join editingIds; existing/loaded boundaries do not. Seed script at /app/test_reports/seed_boundaries.py (idempotent, cleans up on run). DB was empty before this run — no lingering test data."
+}
