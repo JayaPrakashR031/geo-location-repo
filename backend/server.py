@@ -26,12 +26,21 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class Landmark(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    name: str
+    lat: float
+    lng: float
+
+
 class LocationIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     name: str
     color: str
     geojson: Dict[str, Any]
-    source: Optional[str] = None  # "nominatim" | "custom"
+    source: Optional[str] = None  # "nominatim" | "custom" | "imported"
+    landmarks: List[Landmark] = []
 
 
 class LocationOut(BaseModel):
@@ -41,6 +50,7 @@ class LocationOut(BaseModel):
     color: str
     geojson: Dict[str, Any]
     source: Optional[str] = None
+    landmarks: List[Landmark] = []
     created_at: str
     updated_at: str
 
@@ -70,6 +80,7 @@ async def create_location(payload: LocationIn):
         "color": payload.color,
         "geojson": payload.geojson,
         "source": payload.source,
+        "landmarks": [lm.model_dump() for lm in payload.landmarks],
         "created_at": now,
         "updated_at": now,
     }
@@ -104,6 +115,7 @@ async def update_location(location_id: str, payload: LocationIn):
         "color": payload.color,
         "geojson": payload.geojson,
         "source": payload.source,
+        "landmarks": [lm.model_dump() for lm in payload.landmarks],
         "updated_at": _now_iso(),
     }
     await db.locations.update_one({"id": location_id}, {"$set": update_doc})

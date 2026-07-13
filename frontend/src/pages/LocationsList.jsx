@@ -10,6 +10,7 @@ import {
   Upload,
   Share2,
   Eye,
+  FlaskConical,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -321,6 +322,16 @@ export default function LocationsList() {
               variant="outline"
               className="rounded-sm"
               asChild
+              data-testid="test-panel-btn"
+            >
+              <Link to="/test">
+                <FlaskConical size={16} className="mr-1" /> Test
+              </Link>
+            </Button>
+            <Button
+              variant="outline"
+              className="rounded-sm"
+              asChild
               data-testid="new-blank-btn"
             >
               <Link to="/editor/new">
@@ -426,6 +437,7 @@ export default function LocationsList() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         usedColors={usedColors}
+        existingLocations={locations}
         onSaved={() => load()}
       />
 

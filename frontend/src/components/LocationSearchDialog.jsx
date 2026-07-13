@@ -9,32 +9,61 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Loader2, Search, MapPin } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Loader2, Search, MapPin, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { searchPlaces, normalizePolygon } from "@/lib/nominatim";
-import { BoundaryMap } from "@/components/BoundaryMap";
+import { BoundaryMap, BoundaryOverlay } from "@/components/BoundaryMap";
 import { ColorPicker } from "@/components/ColorPicker";
 import { firstAvailableColor } from "@/lib/palette";
 import { createLocation } from "@/lib/api";
+import {
+  polygonAreaSqm,
+  formatArea,
+  MIN_BOUNDARY_AREA_SQM,
+} from "@/lib/geo";
+import { geoJSONToLatLngs } from "@/lib/nominatim";
 
 export function LocationSearchDialog({
   open,
   onOpenChange,
   usedColors,
   onSaved,
+  existingLocations = [],
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState(null); // nominatim result
+  const [selected, setSelected] = useState(null);
   const [name, setName] = useState("");
   const [color, setColor] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [showExisting, setShowExisting] = useState(false);
   const navigate = useNavigate();
 
   const polygon = useMemo(
     () => (selected ? normalizePolygon(selected.geojson) : null),
     [selected],
+  );
+
+  const area = useMemo(
+    () => (polygon ? polygonAreaSqm(polygon.latlngs) : 0),
+    [polygon],
+  );
+
+  const tooSmall = polygon && area < MIN_BOUNDARY_AREA_SQM;
+
+  const otherBoundaries = useMemo(
+    () =>
+      existingLocations
+        .map((l) => ({
+          id: l.id,
+          name: l.name,
+          color: l.color,
+          latlngs: geoJSONToLatLngs(l.geojson),
+        }))
+        .filter((b) => b.latlngs.length >= 3),
+    [existingLocations],
   );
 
   useEffect(() => {
@@ -72,7 +101,8 @@ export function LocationSearchDialog({
     setColor(firstAvailableColor(usedColors));
   };
 
-  const canSave = selected && polygon && polygon.latlngs.length >= 3 && name && color;
+  const canSave =
+    selected && polygon && polygon.latlngs.length >= 3 && name && color && !tooSmall;
 
   const handleSaveAsIs = async () => {
     if (!canSave) return;
@@ -210,11 +240,37 @@ export function LocationSearchDialog({
                   latlngs={polygon.latlngs}
                   color={color || "#007AFF"}
                   className="absolute inset-0"
-                />
+                >
+                  {showExisting &&
+                    otherBoundaries.map((b) => (
+                      <BoundaryOverlay
+                        key={b.id}
+                        latlngs={b.latlngs}
+                        color={b.color}
+                        opacity={0.15}
+                      />
+                    ))}
+                </BoundaryMap>
               ) : (
                 <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
                   Select a search result to preview its boundary.
                 </div>
+              )}
+              {otherBoundaries.length > 0 && polygon && (
+                <label
+                  className="absolute top-3 right-3 z-[400] bg-background/95 border border-border rounded-sm px-2 py-1 flex items-center gap-2 cursor-pointer shadow-sm"
+                  data-testid="preview-show-existing-toggle"
+                >
+                  <Checkbox
+                    checked={showExisting}
+                    onCheckedChange={setShowExisting}
+                    aria-label="Show existing boundaries"
+                    data-testid="preview-show-existing-checkbox"
+                  />
+                  <span className="text-[11px] inline-flex items-center gap-1">
+                    <Eye size={11} /> Existing ({otherBoundaries.length})
+                  </span>
+                </label>
               )}
             </div>
             {selected && (
@@ -247,12 +303,27 @@ export function LocationSearchDialog({
                     </div>
                   </div>
                 </div>
+                <div
+                  className="text-[11px] font-mono-data text-muted-foreground"
+                  data-testid="preview-area-readout"
+                >
+                  area {formatArea(area)}
+                  {tooSmall && (
+                    <span
+                      className="ml-2 px-1.5 py-0.5 border border-destructive text-destructive rounded-sm"
+                      data-testid="preview-area-warn"
+                    >
+                      below {formatArea(MIN_BOUNDARY_AREA_SQM)} — can&apos;t be
+                      a boundary. Save it as a landmark in the editor.
+                    </span>
+                  )}
+                </div>
                 <div className="flex gap-2">
                   <Button
                     variant="outline"
                     className="flex-1 rounded-sm"
                     onClick={handleCustomize}
-                    disabled={!canSave}
+                    disabled={!selected || !polygon || polygon.latlngs.length < 3}
                     data-testid="customize-boundary-btn"
                   >
                     Customize boundary

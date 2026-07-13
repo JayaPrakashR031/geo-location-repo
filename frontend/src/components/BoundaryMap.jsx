@@ -5,23 +5,45 @@ import {
   Marker,
   Polygon,
   useMap,
+  useMapEvents,
 } from "react-leaflet";
 import L from "leaflet";
 
-// icon cache — key by "color|label|dim"
+// icon cache — key by "color|label|dim|shape"
 const iconCache = new Map();
-function getIcon(color, label, dim = 22) {
-  const key = `${color}|${label}|${dim}`;
+function getIcon(color, label, dim = 22, shape = "circle") {
+  const key = `${color}|${label}|${dim}|${shape}`;
   let icon = iconCache.get(key);
   if (icon) return icon;
+  const rounded = shape === "square" ? "4px" : "9999px";
   const html = label
-    ? `<div class="custom-marker" style="background:${color};width:${dim}px;height:${dim}px;">${label}</div>`
-    : `<div class="custom-marker" style="background:${color};width:${dim}px;height:${dim}px;"></div>`;
+    ? `<div class="custom-marker" style="background:${color};width:${dim}px;height:${dim}px;border-radius:${rounded}">${label}</div>`
+    : `<div class="custom-marker" style="background:${color};width:${dim}px;height:${dim}px;border-radius:${rounded}"></div>`;
   icon = L.divIcon({
     className: "custom-marker-wrap",
     html,
     iconSize: [dim, dim],
     iconAnchor: [dim / 2, dim / 2],
+  });
+  iconCache.set(key, icon);
+  return icon;
+}
+
+function landmarkIcon(color = "#111", label = "") {
+  const key = `lm|${color}|${label}`;
+  let icon = iconCache.get(key);
+  if (icon) return icon;
+  const html = `
+    <div style="position:relative;transform:translate(-50%,-100%);">
+      <div style="width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-top:10px solid ${color};position:absolute;left:50%;bottom:-4px;transform:translateX(-50%);"></div>
+      <div style="background:${color};color:#fff;border:2px solid #09090b;border-radius:9999px;padding:2px 8px;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25);">${label || "•"}</div>
+    </div>
+  `;
+  icon = L.divIcon({
+    className: "landmark-marker-wrap",
+    html,
+    iconSize: [1, 1],
+    iconAnchor: [0, 0],
   });
   iconCache.set(key, icon);
   return icon;
@@ -46,12 +68,17 @@ function MapReadyHandler({ onReady }) {
   const map = useMap();
   useEffect(() => {
     if (onReady) onReady(map);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map]);
+  }, [map, onReady]);
   return null;
 }
 
-// Memo'd marker so dragging one point doesn't remount others
+export function MapClickHandler({ onClick }) {
+  useMapEvents({
+    click: (e) => onClick?.(e.latlng.lat, e.latlng.lng),
+  });
+  return null;
+}
+
 const PointMarker = memo(
   function PointMarker({ id, lat, lng, label, color, draggable, onDrag, dim }) {
     return (
@@ -81,16 +108,67 @@ const PointMarker = memo(
     prev.dim === next.dim,
 );
 
+// Landmark pin. Draggable optional. Shows a name label.
+export const LandmarkPin = memo(function LandmarkPin({
+  id,
+  lat,
+  lng,
+  name,
+  color = "#111",
+  draggable = false,
+  onDrag,
+  onClick,
+}) {
+  return (
+    <Marker
+      position={[lat, lng]}
+      draggable={draggable}
+      icon={landmarkIcon(color, name || "•")}
+      eventHandlers={{
+        ...(draggable && onDrag
+          ? {
+              dragend: (e) => {
+                const ll = e.target.getLatLng();
+                onDrag(id, ll.lat, ll.lng);
+              },
+            }
+          : {}),
+        ...(onClick ? { click: () => onClick(id) } : {}),
+      }}
+    />
+  );
+});
+
+// Renders a separate polygon overlay (e.g., another boundary shown as reference).
+export function BoundaryOverlay({ latlngs, color = "#888", opacity = 0.15 }) {
+  if (!latlngs || latlngs.length < 3) return null;
+  return (
+    <Polygon
+      positions={latlngs}
+      pathOptions={{
+        color,
+        weight: 2,
+        dashArray: "4,4",
+        fillColor: color,
+        fillOpacity: opacity,
+      }}
+    />
+  );
+}
+
 export function BoundaryMap({
-  points = null, // [{id, lat, lng}] — preferred for perf (stable keys)
-  latlngs = null, // fallback [[lat, lng], ...]
+  points = null,
+  latlngs = null,
   color = "#007AFF",
   draggableMarkers = false,
-  onMarkerDrag, // (id, lat, lng)
+  onMarkerDrag,
   onMapReady,
   initialCenter = [20, 0],
   initialZoom = 2,
   className = "",
+  onMapClick,
+  fitBounds = true,
+  children,
 }) {
   const effectivePoints = useMemo(() => {
     if (points) return points;
@@ -103,7 +181,6 @@ export function BoundaryMap({
     [effectivePoints],
   );
 
-  // Large-count optimization: drop the number label; use smaller marker
   const isLarge = effectivePoints.length > 200;
   const dim = isLarge ? 14 : 22;
 
@@ -144,7 +221,9 @@ export function BoundaryMap({
             dim={dim}
           />
         ))}
-        <FitBoundsOnce latlngs={positions} />
+        {children}
+        {onMapClick && <MapClickHandler onClick={onMapClick} />}
+        {fitBounds && <FitBoundsOnce latlngs={positions} />}
         <MapReadyHandler onReady={onMapReady} />
       </MapContainer>
     </div>
