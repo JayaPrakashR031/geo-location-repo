@@ -1,0 +1,40 @@
+{
+  "summary": "First-finish smoke test for Geo Boundary Studio. Backend CRUD + color-uniqueness constraints fully verified via curl. Frontend end-to-end path verified with Playwright: home -> search Paris -> pick result -> preview polygon -> Use this boundary saves to backend -> card appears -> Edit navigates to /editor/:id with points prefilled -> Add point / Delete point work -> Delete boundary modal opens correctly. No blockers found.",
+  "tested_scope": ["backend", "frontend", "integration"],
+  "passed": [
+    "GET /api/locations returns 200 with array",
+    "POST /api/locations creates location, returns valid GeoJSON Feature",
+    "POST /api/locations duplicate color -> HTTP 409 with detail message",
+    "PUT /api/locations/{id} keeping same color -> HTTP 200 (allowed)",
+    "PUT /api/locations/{id} colliding with OTHER record color -> HTTP 409",
+    "GET /api/locations/{id} missing id -> HTTP 404",
+    "DELETE /api/locations/{id} missing id -> HTTP 404; existing -> 200",
+    "Home renders 'Geo Boundary Studio' title and empty state",
+    "add-location-btn opens search-dialog",
+    "search-input with 'Paris' populates 4 search-result-* items via Nominatim",
+    "Clicking a result renders preview map + preview-actions with name input & color picker",
+    "use-boundary-btn saves location via POST; card appears on home grid (location-card-*)",
+    "customize-boundary-btn navigates to /editor/new with 993 points prefilled and polygon on Leaflet map",
+    "add-point-btn adds a new coordinate row (991->992)",
+    "coord-delete-* removes a row (992->991)",
+    "Edit from home navigates to /editor/{id} and loads existing boundary (name, color, points)",
+    "Delete confirmation modal opens on home when clicking delete-location-*"
+  ],
+  "failed": [],
+  "action_items": [
+    "Note: review request referenced 'data-testid=coord-row-*' but actual implementation uses 'coordinate-row-*'. Test-only mismatch — no code change needed.",
+    "Delete uses an in-app confirmation modal (Cancel/Delete buttons), not a native browser dialog. Working as designed; future tests must click the modal 'Delete' button rather than rely on page.on('dialog')."
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "retest_needed": false,
+  "full_testing_deferred": true,
+  "notes": {
+    "not_exhaustively_tested": [
+      "Drag-and-drop reorder of points (dnd-kit) not automated",
+      "Inline lat/lng edit -> marker DOM movement not asserted (verified visually via screenshot)",
+      "Color picker disabled/X-icon state for taken colors not clicked (visual only)",
+      "Final click-through of Delete-modal 'Delete' button (modal opens correctly, backend DELETE endpoint separately verified)"
+    ],
+    "test_credentials": "N/A — app has no auth"
+  }
+}
