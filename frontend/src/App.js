@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { Toaster } from "sonner";
 import LocationsList from "@/pages/LocationsList";
 import LocationEditor from "@/pages/LocationEditor";
+import LocationView from "@/pages/LocationView";
 
 function App() {
   return (
@@ -11,6 +12,7 @@ function App() {
         <Routes>
           <Route path="/" element={<LocationsList />} />
           <Route path="/editor/:id" element={<LocationEditor />} />
+          <Route path="/view/:id" element={<LocationView />} />
         </Routes>
       </BrowserRouter>
       <Toaster richColors position="top-right" />

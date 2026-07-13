@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, MoreVertical, Pencil, Trash2, Check } from "lucide-react";
@@ -72,26 +72,13 @@ function CoordinateRowInner({
       </span>
 
       {isEditing ? (
-        <div className="flex-1 grid grid-cols-2 gap-1">
-          <Input
-            type="number"
-            step="0.000001"
-            value={Number.isFinite(lat) ? lat : ""}
-            onChange={(e) => onChange(id, parseFloat(e.target.value), lng)}
-            className="h-8 font-mono-data text-xs px-2 border-border rounded-sm"
-            data-testid={`coord-lat-input-${index}`}
-            aria-label={`Latitude for point ${index + 1}`}
-          />
-          <Input
-            type="number"
-            step="0.000001"
-            value={Number.isFinite(lng) ? lng : ""}
-            onChange={(e) => onChange(id, lat, parseFloat(e.target.value))}
-            className="h-8 font-mono-data text-xs px-2 border-border rounded-sm"
-            data-testid={`coord-lng-input-${index}`}
-            aria-label={`Longitude for point ${index + 1}`}
-          />
-        </div>
+        <CoordinateInputs
+          id={id}
+          index={index}
+          lat={lat}
+          lng={lng}
+          onChange={onChange}
+        />
       ) : (
         <button
           type="button"
@@ -157,3 +144,78 @@ function CoordinateRowInner({
 }
 
 export const CoordinateRow = memo(CoordinateRowInner);
+
+// Local-string inputs prevent transient NaN mid-typing (e.g., "-", "", "1.").
+// External updates (e.g., marker drag) sync back into the field only when it's
+// not focused.
+function CoordinateInputs({ id, index, lat, lng, onChange }) {
+  const latRef = useRef(null);
+  const lngRef = useRef(null);
+  const [latStr, setLatStr] = useState(() =>
+    Number.isFinite(lat) ? String(lat) : "",
+  );
+  const [lngStr, setLngStr] = useState(() =>
+    Number.isFinite(lng) ? String(lng) : "",
+  );
+
+  useEffect(() => {
+    if (document.activeElement !== latRef.current) {
+      setLatStr(Number.isFinite(lat) ? String(lat) : "");
+    }
+  }, [lat]);
+  useEffect(() => {
+    if (document.activeElement !== lngRef.current) {
+      setLngStr(Number.isFinite(lng) ? String(lng) : "");
+    }
+  }, [lng]);
+
+  const handleLat = (v) => {
+    setLatStr(v);
+    const n = parseFloat(v);
+    if (Number.isFinite(n)) onChange(id, n, lng);
+  };
+  const handleLng = (v) => {
+    setLngStr(v);
+    const n = parseFloat(v);
+    if (Number.isFinite(n)) onChange(id, lat, n);
+  };
+  const handleBlur = (which) => {
+    // On blur, if the field is empty/invalid, snap back to the current numeric value
+    if (which === "lat") {
+      const n = parseFloat(latStr);
+      if (!Number.isFinite(n))
+        setLatStr(Number.isFinite(lat) ? String(lat) : "0");
+    } else {
+      const n = parseFloat(lngStr);
+      if (!Number.isFinite(n))
+        setLngStr(Number.isFinite(lng) ? String(lng) : "0");
+    }
+  };
+
+  return (
+    <div className="flex-1 grid grid-cols-2 gap-1">
+      <Input
+        ref={latRef}
+        type="text"
+        inputMode="decimal"
+        value={latStr}
+        onChange={(e) => handleLat(e.target.value)}
+        onBlur={() => handleBlur("lat")}
+        className="h-8 font-mono-data text-xs px-2 border-border rounded-sm"
+        data-testid={`coord-lat-input-${index}`}
+        aria-label={`Latitude for point ${index + 1}`}
+      />
+      <Input
+        ref={lngRef}
+        type="text"
+        inputMode="decimal"
+        value={lngStr}
+        onChange={(e) => handleLng(e.target.value)}
+        onBlur={() => handleBlur("lng")}
+        className="h-8 font-mono-data text-xs px-2 border-border rounded-sm"
+        data-testid={`coord-lng-input-${index}`}
+        aria-label={`Longitude for point ${index + 1}`}
+      />
+    </div>
+  );
+}

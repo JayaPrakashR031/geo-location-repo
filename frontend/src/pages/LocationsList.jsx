@@ -1,11 +1,26 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, MapPin, Trash2, Edit3, X } from "lucide-react";
+import {
+  Plus,
+  MapPin,
+  Trash2,
+  Edit3,
+  X,
+  Download,
+  Upload,
+  Share2,
+  Eye,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { listLocations, deleteLocation } from "@/lib/api";
+import {
+  listLocations,
+  deleteLocation,
+  createLocation,
+} from "@/lib/api";
 import { LocationSearchDialog } from "@/components/LocationSearchDialog";
+import { firstAvailableColor } from "@/lib/palette";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +40,8 @@ export default function LocationsList() {
   const [bulkConfirm, setBulkConfirm] = useState(false); // bulk delete confirm
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const fileInputRef = useRef(null);
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -66,18 +83,170 @@ export default function LocationsList() {
     setBulkDeleting(true);
     try {
       const ids = Array.from(selectedIds);
+      const byId = new Map(locations.map((l) => [l.id, l]));
       const results = await Promise.allSettled(
         ids.map((id) => deleteLocation(id)),
       );
-      const ok = results.filter((r) => r.status === "fulfilled").length;
-      const fail = results.length - ok;
-      if (fail === 0) toast.success(`Deleted ${ok} boundaries`);
-      else toast.error(`Deleted ${ok}, failed ${fail}`);
+      const failedNames = [];
+      results.forEach((r, i) => {
+        if (r.status === "rejected") {
+          failedNames.push(byId.get(ids[i])?.name || ids[i]);
+        }
+      });
+      const ok = results.length - failedNames.length;
+      if (failedNames.length === 0) {
+        toast.success(`Deleted ${ok} boundaries`);
+      } else {
+        const label = failedNames.slice(0, 3).join(", ");
+        const more =
+          failedNames.length > 3 ? ` +${failedNames.length - 3} more` : "";
+        toast.error(
+          `Deleted ${ok}. Failed on: ${label}${more}`,
+          { duration: 6000 },
+        );
+      }
       setSelectedIds(new Set());
       setBulkConfirm(false);
       load();
     } finally {
       setBulkDeleting(false);
+    }
+  };
+
+  // ---- Export ----
+  const buildFeatureCollection = (list) => ({
+    type: "FeatureCollection",
+    features: list.map((loc) => {
+      const feature = loc.geojson || {};
+      return {
+        type: "Feature",
+        properties: {
+          id: loc.id,
+          name: loc.name,
+          color: loc.color,
+          source: loc.source,
+          created_at: loc.created_at,
+          updated_at: loc.updated_at,
+          ...(feature.properties || {}),
+        },
+        geometry: feature.geometry || feature,
+      };
+    }),
+  });
+
+  const downloadJSON = (data, filename) => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/geo+json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportAll = () => {
+    if (locations.length === 0) return toast.error("Nothing to export");
+    const list =
+      selectedIds.size > 0
+        ? locations.filter((l) => selectedIds.has(l.id))
+        : locations;
+    const fc = buildFeatureCollection(list);
+    downloadJSON(
+      fc,
+      `boundaries-${new Date().toISOString().slice(0, 10)}.geojson`,
+    );
+    toast.success(`Exported ${list.length} boundaries`);
+  };
+
+  // ---- Import ----
+  const handleImportClick = () => fileInputRef.current?.click();
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // reset for re-selecting same file
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      const features =
+        data.type === "FeatureCollection"
+          ? data.features || []
+          : data.type === "Feature"
+            ? [data]
+            : data.type === "Polygon" || data.type === "MultiPolygon"
+              ? [{ type: "Feature", properties: {}, geometry: data }]
+              : [];
+      if (features.length === 0) throw new Error("No features found");
+
+      const usedColors = new Set(locations.map((l) => l.color));
+      let ok = 0;
+      const failed = [];
+      for (let i = 0; i < features.length; i++) {
+        const f = features[i];
+        const name =
+          f.properties?.name ||
+          f.properties?.NAME ||
+          `Imported ${new Date().toISOString().slice(0, 10)} #${i + 1}`;
+        let color = f.properties?.color;
+        if (!color || usedColors.has(color)) {
+          color = firstAvailableColor(Array.from(usedColors));
+        }
+        if (!color) {
+          failed.push(`${name} (no free color)`);
+          continue;
+        }
+        // normalize geometry
+        let geometry = f.geometry;
+        if (geometry?.type === "MultiPolygon") {
+          // pick largest ring
+          let best = [];
+          for (const poly of geometry.coordinates) {
+            const ring = poly?.[0] || [];
+            if (ring.length > best.length) best = ring;
+          }
+          geometry = { type: "Polygon", coordinates: [best] };
+        }
+        if (geometry?.type !== "Polygon") {
+          failed.push(`${name} (unsupported geometry)`);
+          continue;
+        }
+        try {
+          await createLocation({
+            name,
+            color,
+            source: "imported",
+            geojson: {
+              type: "Feature",
+              properties: f.properties || {},
+              geometry,
+            },
+          });
+          usedColors.add(color);
+          ok++;
+        } catch (err) {
+          failed.push(name);
+        }
+      }
+      if (failed.length === 0) {
+        toast.success(`Imported ${ok} boundaries`);
+      } else {
+        toast.error(
+          `Imported ${ok}. Failed: ${failed.slice(0, 3).join(", ")}${
+            failed.length > 3 ? ` +${failed.length - 3} more` : ""
+          }`,
+          { duration: 6000 },
+        );
+      }
+      load();
+    } catch (err) {
+      toast.error(`Invalid file: ${err.message || "parse error"}`);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -120,6 +289,34 @@ export default function LocationsList() {
             </p>
           </div>
           <div className="flex gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".geojson,.json,application/geo+json,application/json"
+              className="hidden"
+              onChange={handleImportFile}
+              data-testid="import-file-input"
+            />
+            <Button
+              variant="outline"
+              className="rounded-sm"
+              onClick={handleImportClick}
+              disabled={importing}
+              data-testid="import-btn"
+            >
+              <Upload size={16} className="mr-1" />{" "}
+              {importing ? "Importing…" : "Import"}
+            </Button>
+            <Button
+              variant="outline"
+              className="rounded-sm"
+              onClick={handleExportAll}
+              disabled={locations.length === 0}
+              data-testid="export-btn"
+            >
+              <Download size={16} className="mr-1" /> Export
+              {selectedIds.size > 0 ? ` (${selectedIds.size})` : ""}
+            </Button>
             <Button
               variant="outline"
               className="rounded-sm"
@@ -295,6 +492,21 @@ const LocationCard = memo(function LocationCard({
   const coords = loc.geojson?.geometry?.coordinates?.[0];
   const pointCount = coords?.length ? Math.max(0, coords.length - 1) : 0;
 
+  const handleShare = async (l) => {
+    const url = `${window.location.origin}/view/${l.id}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        toast.success("Share link copied", { description: url });
+      } else {
+        // Fallback
+        window.prompt("Copy this link", url);
+      }
+    } catch (e) {
+      window.prompt("Copy this link", url);
+    }
+  };
+
   return (
     <div
       className={`border rounded-sm bg-background hover:shadow-sm transition-shadow group relative ${
@@ -348,6 +560,28 @@ const LocationCard = memo(function LocationCard({
             <Link to={`/editor/${loc.id}`}>
               <Edit3 size={14} className="mr-1" /> Edit
             </Link>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="rounded-sm"
+            data-testid={`view-location-${loc.id}`}
+            title="Open read-only view"
+          >
+            <Link to={`/view/${loc.id}`}>
+              <Eye size={14} />
+            </Link>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleShare(loc)}
+            className="rounded-sm"
+            title="Copy share link"
+            data-testid={`share-location-${loc.id}`}
+          >
+            <Share2 size={14} />
           </Button>
           <Button
             variant="outline"
